@@ -1,5 +1,6 @@
 import os
 import logging
+import re
 import feedparser
 from datetime import datetime
 from telegram import Update
@@ -19,10 +20,23 @@ client = Groq(api_key=GROQ_API_KEY)
 # Conversation memory
 user_conversations = {}
 
-# Helper function to handle long messages with HTML formatting
+# Helper function to handle long messages with safe HTML formatting
 async def send_long_message(update: Update, text: str):
-    # Clean up any stray markdown that might break HTML parsing
-    text = text.replace('*', '').replace('_', '') 
+    # Remove markdown that breaks HTML
+    text = text.replace('*', '').replace('_', '')
+    
+    # Smart escape: only escape < and > that are NOT part of valid HTML tags
+    valid_tags = ['b', '/b', 'i', '/i', 'code', '/code', 'a', '/a']
+    
+    def escape_if_not_tag(match):
+        content = match.group(0)
+        tag_name = content.strip('<>').split()[0].strip('/')
+        if tag_name in valid_tags:
+            return content
+        return content.replace('<', '&lt;').replace('>', '&gt;')
+    
+    text = re.sub(r'<[^>]+>', escape_if_not_tag, text)
+    
     if len(text) > 4000:
         for i in range(0, len(text), 4000):
             await update.message.reply_text(text[i:i+4000], parse_mode='HTML')
@@ -54,6 +68,7 @@ Since you are outputting to Telegram, you MUST use HTML tags and emojis to make 
    - 🔵 = Informational or Neutral
 3. HEADERS: Use <b>Header Name</b> for section titles.
 4. Keep responses structured, scannable, and professional.
+5. CRITICAL - NO MATH SYMBOLS: NEVER use < or > as mathematical operators (e.g., do NOT write "33% < 50%"). Instead, use words like "below", "under", "less than", or "more than". This prevents Telegram parsing errors.
 
 CRITICAL RULE - KNOWING YOUR LIMITS:
 You are an AI assistant, NOT a qualified Islamic scholar. You can provide educational info on AAOIFI standards, but NOT fatwas. 
@@ -110,6 +125,8 @@ Just type naturally!
 
 📝 <b>Content:</b>
 <code>/article The impact of AI on wealth management</code>
+<code>/thread Green sukuk trends in 2026</code>
+<code>/newsletter Ethical investing for beginners</code>
 <code>/digest</code> (Fetches live news with visual summary)
 
 🏦 <b>Wealth:</b>
@@ -119,6 +136,9 @@ Just type naturally!
 💻 <b>Dev:</b>
 <code>/code A landing page for a halal investment platform</code>
 <code>/debug AttributeError: 'Updater' object</code>
+<code>/sql Find top 10 clients by AUM</code>
+<code>/regex Validate a Saudi national ID</code>
+<code>/image_prompt Minimalist golden compass</code>
 """
     await update.message.reply_text(help_text, parse_mode='HTML')
 
@@ -138,13 +158,40 @@ Rules: Ground figures in named sources, do not recommend specific stocks, note t
     
     try:
         response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
-        # Articles are better in Markdown, so we'll split and send as Markdown for this specific command
         text = response.choices[0].message.content
         if len(text) > 4000:
             for i in range(0, len(text), 4000):
                 await update.message.reply_text(text[i:i+4000], parse_mode='Markdown')
         else:
             await update.message.reply_text(text, parse_mode='Markdown')
+    except Exception as e:
+        await update.message.reply_text(f"❌ Error: {str(e)}")
+
+async def thread_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("Please provide a topic!\nExample: <code>/thread Green sukuk trends</code>", parse_mode='HTML')
+        return
+    topic = ' '.join(context.args)
+    await update.message.reply_text(f"🧵 Generating Twitter/X thread on: <b>{topic}</b>...", parse_mode='HTML')
+    
+    prompt = f"Write a 5 to 7 tweet X (Twitter) thread on: {topic}. Make it highly engaging, with a strong hook in tweet 1, numbered points, and a clear call-to-action in the final tweet. Use relevant emojis sparingly."
+    try:
+        response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
+        await send_long_message(update, response.choices[0].message.content)
+    except Exception as e:
+        await update.message.reply_text(f"❌ Error: {str(e)}")
+
+async def newsletter_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("Please provide a topic!\nExample: <code>/newsletter Ethical investing</code>", parse_mode='HTML')
+        return
+    topic = ' '.join(context.args)
+    await update.message.reply_text(f"📧 Generating newsletter draft on: <b>{topic}</b>...", parse_mode='HTML')
+    
+    prompt = f"Write a Substack/Beehiiv ready newsletter draft on: {topic}. Include: 1. A catchy subject line. 2. A warm, personal intro. 3. The core analysis (2-3 paragraphs). 4. A 'Question of the Week' for subscribers."
+    try:
+        response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
+        await send_long_message(update, response.choices[0].message.content)
     except Exception as e:
         await update.message.reply_text(f"❌ Error: {str(e)}")
 
@@ -214,9 +261,9 @@ VISUAL REQUIREMENT: You MUST present the 3 tests in a clean <code> </code> code 
 <code>
 Metric                  | Threshold      | Status 
 ------------------------|----------------|--------
-Business Activity       | Haram Rev < 5% | 🟢 Pass
-Debt / Market Cap       | < 33%          | 🟡 Check
-Liquid Assets / Market  | < 33%          | 🟢 Pass
+Business Activity       | Haram Rev below 5% | 🟢 Pass
+Debt / Market Cap       | below 33%      | 🟡 Check
+Liquid Assets / Market  | below 33%      | 🟢 Pass
 </code>
 
 Conclude with a strong disclaimer that this is educational, and actual compliance must be verified company-by-company by a qualified Shariah scholar using real-time data."""
@@ -246,6 +293,7 @@ async def zakat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Invalid amount. Please use numbers only (e.g., <code>/zakat 50000</code>).", parse_mode='HTML')
 
 # --- DEVELOPER TOOLS ---
+
 async def code_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text("Please describe what you need!\nExample: <code>/code A landing page for a fintech startup</code>", parse_mode='HTML')
@@ -255,7 +303,7 @@ async def code_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     prompt = f"You are a senior full-stack developer. Provide complete, production-ready code for: {req}. Use markdown code blocks."
     try:
         response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
-        await send_long_message(update, response.choices[0].message.content.replace('*', '')) # Remove markdown asterisks for HTML safety
+        await send_long_message(update, response.choices[0].message.content)
     except Exception as e:
         await update.message.reply_text(f"❌ Error: {str(e)}")
 
@@ -323,8 +371,8 @@ def main():
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("article", article_command))
-    application.add_handler(CommandHandler("thread", lambda u, c: None)) # Placeholder to prevent errors if not fully implemented
-    application.add_handler(CommandHandler("newsletter", lambda u, c: None))
+    application.add_handler(CommandHandler("thread", thread_command))
+    application.add_handler(CommandHandler("newsletter", newsletter_command))
     application.add_handler(CommandHandler("digest", digest_command))
     application.add_handler(CommandHandler("screen", screen_command))
     application.add_handler(CommandHandler("zakat", zakat_command))
