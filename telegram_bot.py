@@ -2,6 +2,7 @@ import os
 import logging
 from datetime import datetime
 from telegram import Update
+import feedparser
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes, ConversationHandler
 from groq import Groq
 from duckduckgo_search import DDGS
