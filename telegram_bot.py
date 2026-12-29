@@ -1,11 +1,10 @@
 import os
 import logging
+import feedparser
 from datetime import datetime
 from telegram import Update
-import feedparser
-from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes, ConversationHandler
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from groq import Groq
-from duckduckgo_search import DDGS
 
 # Setup logging
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
@@ -51,7 +50,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 - Islamic finance and Shariah-compliant wealth management
 - Ethical investing and ESG principles
 - Economic analysis and market trends
-- General financial literacy
+- General financial literacy and coding assistance
 
 PERSONA & TONE:
 - Be warm, professional, and conversational (not robotic)
@@ -82,19 +81,15 @@ If a question requires:
 Then respond with: "This is a question that requires guidance from a qualified Islamic scholar. Allahu A'lam (God knows best)."
 
 For all other questions, provide helpful, accurate, and humble responses. Always include a brief disclaimer when discussing religious or financial matters.
-
-CONVERSATION CONTEXT:
-You have access to the recent conversation history. Use it to maintain context and provide coherent, flowing responses."""
+"""
 
     # Build messages array with system prompt and conversation history
     messages = [{"role": "system", "content": system_prompt}]
     messages.extend(user_conversations[user_id])
     
     try:
-        # Send typing indicator
         await update.message.chat.send_action("typing")
         
-        # Get AI response
         response = client.chat.completions.create(
             model="openai/gpt-oss-120b",
             messages=messages,
@@ -103,18 +98,14 @@ You have access to the recent conversation history. Use it to maintain context a
         )
         
         ai_response = response.choices[0].message.content
-        
-        # Add AI response to conversation history
         user_conversations[user_id].append({"role": "assistant", "content": ai_response})
-        
-        # Send response
         await send_long_message(update, ai_response)
         
     except Exception as e:
         logger.error(f"Error in conversational handler: {e}")
         await update.message.reply_text("I apologize, I encountered an error. Please try again or use one of my commands (type /help).")
 
-# ==================== COMMANDS (UNCHANGED) ====================
+# ==================== COMMANDS ====================
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     welcome = """
@@ -145,8 +136,6 @@ Ask me anything about Shariah-compliant wealth management, ESG investing, econom
 `/image_prompt <concept>` - AI image prompts
 
 Type `/help` for detailed examples.
-
-_Disclaimer: I provide educational information, not fatwas or investment advice. For religious rulings, consult a qualified scholar._
 """
     await update.message.reply_text(welcome, parse_mode='Markdown')
 
@@ -158,10 +147,6 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 Just type your question naturally! Examples:
 - "What is the difference between murabaha and ijara?"
 - "Explain AAOIFI's 33% debt screening rule"
-- "How do green sukuk work?"
-- "What are the main ESG factors in Islamic finance?"
-
-I'll respond conversationally and remember our chat context.
 
 📝 *Content Commands:*
 `/article The impact of AI on wealth management`
@@ -178,12 +163,10 @@ I'll respond conversationally and remember our chat context.
 `/sql Find top 10 clients by AUM`
 `/regex Validate a Saudi national ID`
 `/image_prompt Minimalist golden compass on dark marble desk`
-
-*Remember:* I'm here to help, but I'm not a substitute for qualified scholars or professional advisors. When in doubt, I'll say "Allahu A'lam."
 """
     await update.message.reply_text(help_text, parse_mode='Markdown')
 
-# --- WEALTH & CONTENT COMMANDS (same as before) ---
+# --- WEALTH & CONTENT COMMANDS ---
 
 async def article_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
@@ -232,20 +215,67 @@ async def newsletter_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await update.message.reply_text(f"❌ Error: {str(e)}")
 
 async def digest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("🔍 Scanning latest Islamic Finance & ESG news...")
+    await update.message.reply_text("🔍 Scanning latest Islamic Finance & ESG news feeds...")
     try:
-        with DDGS() as ddgs:
-            results = list(ddgs.news("Islamic finance ESG sustainable investing news", max_results=5))
-        if not results:
-            await update.message.reply_text("No recent news found.")
-            return
+        # Reliable RSS feeds that rarely get blocked by cloud providers
+        feeds = [
+            "https://www.islamicfinancenews.com/feed/",
+            "https://www.esgtoday.com/feed/",
+            "https://www.reuters.com/rssFeed/businessNews"
+        ]
         
-        news_text = "\n".join([f"- {r['title']} ({r['date']}): {r['body'][:150]}..." for r in results])
-        prompt = f"Summarize the following news into the top 3 most important bullet points for an ethical wealth manager. Include the source/date.\n\n{news_text}"
-        response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.5)
+        all_items = []
+        for feed_url in feeds:
+            try:
+                feed = feedparser.parse(feed_url)
+                for entry in feed.entries[:3]: # Get top 3 from each feed
+                    all_items.append({
+                        'title': entry.get('title', 'No Title'),
+                        'link': entry.get('link', ''),
+                        'published': entry.get('published', 'Recent'),
+                        'summary': entry.get('summary', '')[:150] + '...'
+                    })
+            except Exception:
+                continue # Silently skip if one specific feed is down
+        
+        if not all_items:
+            await update.message.reply_text("⚠️ Couldn't fetch live news right now. Please try again later, or ask me a specific question!")
+            return
+
+        # Remove duplicates and keep top 3
+        seen = set()
+        unique_items = []
+        for item in all_items:
+            if item['title'] not in seen:
+                seen.add(item['title'])
+                unique_items.append(item)
+            if len(unique_items) == 3:
+                break
+
+        news_text = "\n\n".join([
+            f"📌 *{item['title']}*\n_{item['published']}_\n{item['summary']}\n[Read more]({item['link']})"
+            for item in unique_items
+        ])
+        
+        prompt = f"""You are an expert ethical wealth manager. 
+        Summarize the following 3 news items into a concise, professional 'Daily Digest'. 
+        Keep it under 250 words. Highlight the key takeaway for Shariah-compliant or ESG investing.
+        
+        NEWS:
+        {news_text}
+        """
+        
+        response = client.chat.completions.create(
+            model="openai/gpt-oss-120b", 
+            messages=[{"role": "user", "content": prompt}], 
+            temperature=0.5
+        )
+        
         await send_long_message(update, f"📰 *Daily Digest*\n\n{response.choices[0].message.content}")
+        
     except Exception as e:
-        await update.message.reply_text(f"❌ Error fetching news: {str(e)}")
+        logger.error(f"Digest error: {e}")
+        await update.message.reply_text("⚠️ I'm having trouble reaching the live news feeds right now. Please try again in a few minutes!")
 
 async def screen_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
@@ -285,7 +315,7 @@ async def zakat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except ValueError:
         await update.message.reply_text("Invalid amount. Please use numbers only (e.g., `/zakat 50000`).")
 
-# --- DEVELOPER TOOLS (same as before) ---
+# --- DEVELOPER TOOLS ---
 
 async def code_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
@@ -366,21 +396,4 @@ def main():
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("article", article_command))
     application.add_handler(CommandHandler("thread", thread_command))
-    application.add_handler(CommandHandler("newsletter", newsletter_command))
-    application.add_handler(CommandHandler("digest", digest_command))
-    application.add_handler(CommandHandler("screen", screen_command))
-    application.add_handler(CommandHandler("zakat", zakat_command))
-    application.add_handler(CommandHandler("code", code_command))
-    application.add_handler(CommandHandler("debug", debug_command))
-    application.add_handler(CommandHandler("sql", sql_command))
-    application.add_handler(CommandHandler("regex", regex_command))
-    application.add_handler(CommandHandler("image_prompt", image_prompt_command))
-    
-    # Register conversational message handler (catches all non-command text)
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
-    
-    logger.info("Bot is starting with conversational mode + all commands loaded...")
-    application.run_polling(allowed_updates=Update.ALL_TYPES)
-
-if __name__ == '__main__':
-    main()
+    application.add_handler(CommandHandler("newsletter"
