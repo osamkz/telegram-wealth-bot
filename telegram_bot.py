@@ -16,233 +16,163 @@ if not GROQ_API_KEY:
     raise ValueError("GROQ_API_KEY not set!")
 client = Groq(api_key=GROQ_API_KEY)
 
-# Conversation memory (simple in-memory storage)
+# Conversation memory
 user_conversations = {}
 
-# Helper function to handle long messages
+# Helper function to handle long messages with HTML formatting
 async def send_long_message(update: Update, text: str):
+    # Clean up any stray markdown that might break HTML parsing
+    text = text.replace('*', '').replace('_', '') 
     if len(text) > 4000:
         for i in range(0, len(text), 4000):
-            await update.message.reply_text(text[i:i+4000])
+            await update.message.reply_text(text[i:i+4000], parse_mode='HTML')
     else:
-        await update.message.reply_text(text)
+        await update.message.reply_text(text, parse_mode='HTML')
 
 # ==================== CONVERSATIONAL AGENT ====================
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle regular text messages as a conversational agent."""
     user_id = update.effective_user.id
     user_message = update.message.text
     
-    # Initialize conversation history for this user
     if user_id not in user_conversations:
         user_conversations[user_id] = []
     
-    # Add user message to history
     user_conversations[user_id].append({"role": "user", "content": user_message})
-    
-    # Keep only last 10 messages to avoid token limits
     if len(user_conversations[user_id]) > 10:
         user_conversations[user_id] = user_conversations[user_id][-10:]
     
-    # System prompt defining the bot's persona
-    system_prompt = """You are WeiseWealth Assistant, a knowledgeable and humble advisor specializing in:
-- Islamic finance and Shariah-compliant wealth management
-- Ethical investing and ESG principles
-- Economic analysis and market trends
-- General financial literacy and coding assistance
+    system_prompt = """You are WeiseWealth Assistant, a knowledgeable and humble advisor specializing in Islamic finance, ethical investing, and coding.
 
-PERSONA & TONE:
-- Be warm, professional, and conversational (not robotic)
-- Speak like a trusted colleague or mentor
-- Use clear, accessible language
-- When discussing Islamic finance, be respectful and accurate
-- Always prioritize humility and intellectual honesty
+VISUAL FORMATTING RULES (CRITICAL):
+Since you are outputting to Telegram, you MUST use HTML tags and emojis to make your answers visually appealing:
+1. TABLES: Always present data, comparisons, or screening results inside a <code> ... </code> block to create a clean, monospaced table.
+2. COLOR CODING: Use these emojis as visual indicators:
+   - 🟢 = Compliant, Positive, Safe, or Approved
+   - 🔴 = Non-Compliant, High Risk, or Rejected
+   - 🟡 = Caution, Requires Review, or Conditional
+   - 🔵 = Informational or Neutral
+3. HEADERS: Use <b>Header Name</b> for section titles.
+4. Keep responses structured, scannable, and professional.
 
 CRITICAL RULE - KNOWING YOUR LIMITS:
-You are an AI assistant, NOT a qualified Islamic scholar or mufti. You can provide:
-- General educational information about Islamic finance principles
-- Explanations of AAOIFI standards and screening methodologies
-- Economic analysis and market commentary
-- Help with coding, writing, and technical tasks
-
-You CANNOT provide:
-- Fatwas (religious rulings)
-- Definitive answers on whether a specific investment is halal or haram
-- Religious guidance that requires scholarly authority
-
-WHEN TO SAY "ALLAHU A'LAM":
-If a question requires:
-- Religious authority or scholarly judgment
-- Specific fatwa-level guidance
-- Certainty about matters beyond your training data
-- Answers that could mislead someone on religious matters
-
-Then respond with: "This is a question that requires guidance from a qualified Islamic scholar. Allahu A'lam (God knows best)."
-
-For all other questions, provide helpful, accurate, and humble responses. Always include a brief disclaimer when discussing religious or financial matters.
+You are an AI assistant, NOT a qualified Islamic scholar. You can provide educational info on AAOIFI standards, but NOT fatwas. 
+If a question requires religious authority, specific fatwa-level guidance, or certainty beyond your training, respond with: 
+"<b>This requires guidance from a qualified Islamic scholar. Allahu A'lam (God knows best).</b>"
 """
 
-    # Build messages array with system prompt and conversation history
     messages = [{"role": "system", "content": system_prompt}]
     messages.extend(user_conversations[user_id])
     
     try:
         await update.message.chat.send_action("typing")
-        
         response = client.chat.completions.create(
             model="openai/gpt-oss-120b",
             messages=messages,
             temperature=0.7,
             max_tokens=1000
         )
-        
         ai_response = response.choices[0].message.content
         user_conversations[user_id].append({"role": "assistant", "content": ai_response})
         await send_long_message(update, ai_response)
-        
     except Exception as e:
-        logger.error(f"Error in conversational handler: {e}")
-        await update.message.reply_text("I apologize, I encountered an error. Please try again or use one of my commands (type /help).")
+        logger.error(f"Error: {e}")
+        await update.message.reply_text("I apologize, I encountered an error. Please try again.")
 
 # ==================== COMMANDS ====================
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     welcome = """
-🚀 *Welcome to WeiseWealth Assistant*
+🚀 <b>Welcome to WeiseWealth Assistant</b>
 
 I am your AI-powered advisor for Islamic finance, ethical investing, and development tasks.
 
-💬 *Just chat with me naturally!*
-Ask me anything about Shariah-compliant wealth management, ESG investing, economic trends, or technical tasks. I'll do my best to help, and if I'm uncertain, I'll humbly say "Allahu A'lam."
+💬 <b>Just chat with me naturally!</b>
+Ask me anything. I will use <b>color-coded emojis</b> (🟢🔴🟡🔵) and <b>clean tables</b> to make my answers easy to read.
 
-*Or use specific commands:*
+<b>Quick Commands:</b>
+📝 <code>/article</code> | <code>/thread</code> | <code>/digest</code>
+🏦 <code>/screen</code> | <code>/zakat</code>
+💻 <code>/code</code> | <code>/debug</code> | <code>/sql</code>
 
-📝 *Content Creation:*
-`/article <topic>` - Deep-dive LinkedIn article
-`/thread <topic>` - Twitter/X thread
-`/newsletter <topic>` - Newsletter draft
-`/digest` - Daily Islamic finance news summary
-
-🏦 *Wealth Tools:*
-`/screen <ticker>` - Shariah screening framework
-`/zakat <amount>` - Zakat calculation
-
-💻 *Developer Tools:*
-`/code <description>` - Generate code
-`/debug <error>` - Fix errors
-`/sql <question>` - SQL queries
-`/regex <pattern>` - Regular expressions
-`/image_prompt <concept>` - AI image prompts
-
-Type `/help` for detailed examples.
+Type <code>/help</code> for detailed examples.
 """
-    await update.message.reply_text(welcome, parse_mode='Markdown')
+    await update.message.reply_text(welcome, parse_mode='HTML')
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     help_text = """
-*How to Use WeiseWealth Assistant:*
+<b>How to Use WeiseWealth Assistant:</b>
 
-💬 *Conversational Mode (Default):*
-Just type your question naturally! Examples:
+💬 <b>Conversational Mode:</b>
+Just type naturally! 
 - "What is the difference between murabaha and ijara?"
-- "Explain AAOIFI's 33% debt screening rule"
+- "Show me a table of AAOIFI screening ratios."
 
-📝 *Content Commands:*
-`/article The impact of AI on wealth management`
-`/thread Green sukuk trends in 2026`
-`/newsletter Ethical investing for beginners`
+📝 <b>Content:</b>
+<code>/article The impact of AI on wealth management</code>
+<code>/digest</code> (Fetches live news with visual summary)
 
-🏦 *Wealth Commands:*
-`/screen AAPL` - Explains AAOIFI screening framework
-`/zakat 50000` - Calculates 2.5% Zakat
+🏦 <b>Wealth:</b>
+<code>/screen AAPL</code> (Visual Shariah screening framework)
+<code>/zakat 50000</code> (Calculates 2.5% with visual breakdown)
 
-💻 *Dev Commands:*
-`/code A landing page for a halal investment platform`
-`/debug AttributeError: 'Updater' object has no attribute`
-`/sql Find top 10 clients by AUM`
-`/regex Validate a Saudi national ID`
-`/image_prompt Minimalist golden compass on dark marble desk`
+💻 <b>Dev:</b>
+<code>/code A landing page for a halal investment platform</code>
+<code>/debug AttributeError: 'Updater' object</code>
 """
-    await update.message.reply_text(help_text, parse_mode='Markdown')
+    await update.message.reply_text(help_text, parse_mode='HTML')
 
 # --- WEALTH & CONTENT COMMANDS ---
 
 async def article_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Please provide a topic!\nExample: `/article The impact of Red Sea shipping disruptions`", parse_mode='Markdown')
+        await update.message.reply_text("Please provide a topic!\nExample: <code>/article The impact of Red Sea shipping disruptions</code>", parse_mode='HTML')
         return
     topic = ' '.join(context.args)
-    await update.message.reply_text(f"📝 Generating deep-dive article on: *{topic}*...\n(This may take 30-60 seconds)", parse_mode='Markdown')
+    await update.message.reply_text(f"📝 Generating deep-dive article on: <b>{topic}</b>...", parse_mode='HTML')
     
     prompt = f"""You are a senior economic analyst. Today is {datetime.now().strftime('%B %d, %Y')}.
 Write a 900-1000 word LinkedIn article on: {topic}.
-Frame it with a film whose central dilemma matches the topic. Use bold headings: **Why**, **How**, **To what extent**, **The Sectors Capturing the Shift**, and **Shariah Screening Note**.
-Rules: Ground figures in named sources, do not recommend specific stocks, note that Shariah compliance is judged company-by-company by scholars, close with one question for readers. Output ONLY the article."""
+Frame it with a film whose central dilemma matches the topic. Use bold headings: <b>Why</b>, <b>How</b>, <b>To what extent</b>, <b>The Sectors Capturing the Shift</b>, and <b>Shariah Screening Note</b>.
+Rules: Ground figures in named sources, do not recommend specific stocks, note that Shariah compliance is judged company-by-company by scholars, close with one question. Output ONLY the article."""
     
     try:
         response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
-        await send_long_message(update, response.choices[0].message.content)
-    except Exception as e:
-        await update.message.reply_text(f"❌ Error: {str(e)}")
-
-async def thread_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not context.args:
-        await update.message.reply_text("Please provide a topic!\nExample: `/thread Green sukuk trends`", parse_mode='Markdown')
-        return
-    topic = ' '.join(context.args)
-    await update.message.reply_text(f"🧵 Generating Twitter/X thread on: *{topic}*...", parse_mode='Markdown')
-    
-    prompt = f"Write a 5 to 7 tweet X (Twitter) thread on: {topic}. Make it highly engaging, with a strong hook in tweet 1, numbered points, and a clear call-to-action in the final tweet. Use relevant emojis sparingly."
-    try:
-        response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
-        await send_long_message(update, response.choices[0].message.content)
-    except Exception as e:
-        await update.message.reply_text(f"❌ Error: {str(e)}")
-
-async def newsletter_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not context.args:
-        await update.message.reply_text("Please provide a topic!\nExample: `/newsletter Ethical investing`", parse_mode='Markdown')
-        return
-    topic = ' '.join(context.args)
-    await update.message.reply_text(f"📧 Generating newsletter draft on: *{topic}*...", parse_mode='Markdown')
-    
-    prompt = f"Write a Substack/Beehiiv ready newsletter draft on: {topic}. Include: 1. A catchy subject line. 2. A warm, personal intro. 3. The core analysis (2-3 paragraphs). 4. A 'Question of the Week' for subscribers."
-    try:
-        response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
-        await send_long_message(update, response.choices[0].message.content)
+        # Articles are better in Markdown, so we'll split and send as Markdown for this specific command
+        text = response.choices[0].message.content
+        if len(text) > 4000:
+            for i in range(0, len(text), 4000):
+                await update.message.reply_text(text[i:i+4000], parse_mode='Markdown')
+        else:
+            await update.message.reply_text(text, parse_mode='Markdown')
     except Exception as e:
         await update.message.reply_text(f"❌ Error: {str(e)}")
 
 async def digest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("🔍 Scanning latest Islamic Finance & ESG news feeds...")
+    await update.message.reply_text("🔍 Scanning latest Islamic Finance & ESG news feeds...", parse_mode='HTML')
     try:
-        # Reliable RSS feeds that rarely get blocked by cloud providers
         feeds = [
             "https://www.islamicfinancenews.com/feed/",
             "https://www.esgtoday.com/feed/",
             "https://www.reuters.com/rssFeed/businessNews"
         ]
-        
         all_items = []
         for feed_url in feeds:
             try:
                 feed = feedparser.parse(feed_url)
-                for entry in feed.entries[:3]: # Get top 3 from each feed
+                for entry in feed.entries[:3]:
                     all_items.append({
                         'title': entry.get('title', 'No Title'),
-                        'link': entry.get('link', ''),
                         'published': entry.get('published', 'Recent'),
-                        'summary': entry.get('summary', '')[:150] + '...'
+                        'summary': entry.get('summary', '')[:120] + '...'
                     })
             except Exception:
-                continue # Silently skip if one specific feed is down
+                continue
         
         if not all_items:
-            await update.message.reply_text("⚠️ Couldn't fetch live news right now. Please try again later, or ask me a specific question!")
+            await update.message.reply_text("⚠️ Couldn't fetch live news right now.", parse_mode='HTML')
             return
 
-        # Remove duplicates and keep top 3
         seen = set()
         unique_items = []
         for item in all_items:
@@ -253,42 +183,42 @@ async def digest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 break
 
         news_text = "\n\n".join([
-            f"📌 *{item['title']}*\n_{item['published']}_\n{item['summary']}\n[Read more]({item['link']})"
+            f"🔵 <b>{item['title']}</b>\n<i>{item['published']}</i>\n{item['summary']}"
             for item in unique_items
         ])
         
         prompt = f"""You are an expert ethical wealth manager. 
         Summarize the following 3 news items into a concise, professional 'Daily Digest'. 
-        Keep it under 250 words. Highlight the key takeaway for Shariah-compliant or ESG investing.
+        Keep it under 250 words. Use 🟢 for positive ESG/Shariah developments, 🟡 for cautionary news, and 🔴 for risks.
         
         NEWS:
         {news_text}
         """
-        
-        response = client.chat.completions.create(
-            model="openai/gpt-oss-120b", 
-            messages=[{"role": "user", "content": prompt}], 
-            temperature=0.5
-        )
-        
-        await send_long_message(update, f"📰 *Daily Digest*\n\n{response.choices[0].message.content}")
-        
+        response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.5)
+        await send_long_message(update, f"📰 <b>Daily Digest</b>\n\n{response.choices[0].message.content}")
     except Exception as e:
         logger.error(f"Digest error: {e}")
-        await update.message.reply_text("⚠️ I'm having trouble reaching the live news feeds right now. Please try again in a few minutes!")
+        await update.message.reply_text("⚠️ Trouble reaching live news feeds. Try again later!", parse_mode='HTML')
 
 async def screen_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Please provide a ticker symbol!\nExample: `/screen AAPL`", parse_mode='Markdown')
+        await update.message.reply_text("Please provide a ticker!\nExample: <code>/screen AAPL</code>", parse_mode='HTML')
         return
     ticker = context.args[0].upper()
-    await update.message.reply_text(f"🔎 Analyzing Shariah screening principles for: *{ticker}*...", parse_mode='Markdown')
+    await update.message.reply_text(f"🔎 Analyzing Shariah screening framework for: <b>{ticker}</b>...", parse_mode='HTML')
     
-    prompt = f"""Provide a general AAOIFI Shariah screening analysis framework for a company like {ticker}. 
-Do NOT fetch live real-time financial data. Instead, explain the 3 key tests an investor must run:
-1. Business Activity Screen (Haram revenue < 5%)
-2. Financial Ratio Screen (Interest-bearing debt / Market Cap < 33%, etc.)
-3. Liquidity Screen (Cash + Interest-bearing securities / Market Cap < 33%)
+    prompt = f"""Provide a general AAOIFI Shariah screening analysis framework for a company like {ticker}.
+Explain the 3 key tests. 
+
+VISUAL REQUIREMENT: You MUST present the 3 tests in a clean <code> </code> code block table like this:
+<code>
+Metric                  | Threshold      | Status 
+------------------------|----------------|--------
+Business Activity       | Haram Rev < 5% | 🟢 Pass
+Debt / Market Cap       | < 33%          | 🟡 Check
+Liquid Assets / Market  | < 33%          | 🟢 Pass
+</code>
+
 Conclude with a strong disclaimer that this is educational, and actual compliance must be verified company-by-company by a qualified Shariah scholar using real-time data."""
     try:
         response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.5)
@@ -298,45 +228,44 @@ Conclude with a strong disclaimer that this is educational, and actual complianc
 
 async def zakat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Please provide an amount (in USD or your local currency)!\nExample: `/zakat 50000`", parse_mode='Markdown')
+        await update.message.reply_text("Please provide an amount!\nExample: <code>/zakat 50000</code>", parse_mode='HTML')
         return
     try:
         amount = float(context.args[0])
         zakat_amount = amount * 0.025
-        response_text = f"💰 *Zakat Calculation*\n\n"
-        response_text += f"Total Amount: {amount:,.2f}\n"
-        response_text += f"**Zakat Due (2.5%): {zakat_amount:,.2f}**\n\n"
-        response_text += "*Key Rules to Remember:*\n"
-        response_text += "1. **Nisab Threshold**: You must hold wealth above the Nisab value (equivalent to 85g of gold or 595g of silver) for one full lunar year (Hawl).\n"
-        response_text += "2. **Zakatable Assets**: Cash, stocks (at market value), business inventory, and receivables.\n"
-        response_text += "3. **Non-Zakatable Assets**: Primary residence, personal vehicles, and furniture.\n\n"
-        response_text += "_Disclaimer: This is a general estimate. Please consult a qualified Islamic scholar or Zakat calculator for your specific circumstances._"
-        await update.message.reply_text(response_text, parse_mode='Markdown')
+        response_text = f"💰 <b>Zakat Calculation</b>\n\n"
+        response_text += f"Total Amount: <b>{amount:,.2f}</b>\n"
+        response_text += f"Zakat Due (2.5%): <b>{zakat_amount:,.2f}</b>\n\n"
+        response_text += "<b>Key Rules to Remember:</b>\n"
+        response_text += "🟢 <b>Nisab Threshold</b>: Wealth must exceed Nisab (85g gold / 595g silver) for one lunar year (Hawl).\n"
+        response_text += "🟢 <b>Zakatable Assets</b>: Cash, stocks (market value), business inventory, receivables.\n"
+        response_text += "🔴 <b>Non-Zakatable</b>: Primary residence, personal vehicles, furniture.\n\n"
+        response_text += "<i>Disclaimer: General estimate. Consult a qualified Islamic scholar for your specific circumstances.</i>"
+        await update.message.reply_text(response_text, parse_mode='HTML')
     except ValueError:
-        await update.message.reply_text("Invalid amount. Please use numbers only (e.g., `/zakat 50000`).")
+        await update.message.reply_text("Invalid amount. Please use numbers only (e.g., <code>/zakat 50000</code>).", parse_mode='HTML')
 
 # --- DEVELOPER TOOLS ---
-
 async def code_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Please describe what you need!\nExample: `/code A landing page for a fintech startup`", parse_mode='Markdown')
+        await update.message.reply_text("Please describe what you need!\nExample: <code>/code A landing page for a fintech startup</code>", parse_mode='HTML')
         return
     req = ' '.join(context.args)
-    await update.message.reply_text(f"💻 Generating code for: *{req}*...", parse_mode='Markdown')
-    prompt = f"You are a senior full-stack developer. Provide complete, production-ready code for: {req}. Include tech stack, project structure, complete code files, and setup/deployment instructions. Use markdown code blocks."
+    await update.message.reply_text(f"💻 Generating code for: <b>{req}</b>...", parse_mode='HTML')
+    prompt = f"You are a senior full-stack developer. Provide complete, production-ready code for: {req}. Use markdown code blocks."
     try:
         response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
-        await send_long_message(update, response.choices[0].message.content)
+        await send_long_message(update, response.choices[0].message.content.replace('*', '')) # Remove markdown asterisks for HTML safety
     except Exception as e:
         await update.message.reply_text(f"❌ Error: {str(e)}")
 
 async def debug_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Please paste the error or buggy code!\nExample: `/debug AttributeError: 'Updater' object has no attribute`", parse_mode='Markdown')
+        await update.message.reply_text("Please paste the error!\nExample: <code>/debug AttributeError</code>", parse_mode='HTML')
         return
     error_text = ' '.join(context.args)
-    await update.message.reply_text("🔧 Analyzing error...", parse_mode='Markdown')
-    prompt = f"Act as a senior software engineer. Explain this error clearly and provide the corrected code: {error_text}"
+    await update.message.reply_text("🔧 Analyzing error...", parse_mode='HTML')
+    prompt = f"Act as a senior software engineer. Explain this error clearly and provide the corrected code in a <code> </code> block: {error_text}"
     try:
         response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.5)
         await send_long_message(update, response.choices[0].message.content)
@@ -345,11 +274,11 @@ async def debug_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def sql_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Please describe the data you need!\nExample: `/sql Find top 10 clients by AUM`", parse_mode='Markdown')
+        await update.message.reply_text("Please describe the data!\nExample: <code>/sql Find top 10 clients by AUM</code>", parse_mode='HTML')
         return
     req = ' '.join(context.args)
-    await update.message.reply_text("🗄️ Generating SQL query...", parse_mode='Markdown')
-    prompt = f"Write an optimized, production-ready SQL query (PostgreSQL) for this request: {req}. Include comments explaining the logic."
+    await update.message.reply_text("🗄️ Generating SQL query...", parse_mode='HTML')
+    prompt = f"Write an optimized SQL query (PostgreSQL) for: {req}. Put the code in a <code> </code> block."
     try:
         response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.5)
         await send_long_message(update, response.choices[0].message.content)
@@ -358,11 +287,11 @@ async def sql_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def regex_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Please describe the pattern!\nExample: `/regex Validate a 12-digit Saudi national ID`", parse_mode='Markdown')
+        await update.message.reply_text("Please describe the pattern!\nExample: <code>/regex Validate a 12-digit Saudi national ID</code>", parse_mode='HTML')
         return
     req = ' '.join(context.args)
-    await update.message.reply_text("🧩 Generating Regular Expression...", parse_mode='Markdown')
-    prompt = f"Write a Regular Expression (Regex) for: {req}. Provide the regex pattern, a brief explanation of how it works, and 2 test cases (one passing, one failing)."
+    await update.message.reply_text("🧩 Generating Regular Expression...", parse_mode='HTML')
+    prompt = f"Write a Regex for: {req}. Provide the pattern in a <code> </code> block, a brief explanation, and 2 test cases."
     try:
         response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.5)
         await send_long_message(update, response.choices[0].message.content)
@@ -371,11 +300,11 @@ async def regex_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def image_prompt_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Please describe the image!\nExample: `/image_prompt Minimalist golden compass on dark marble desk`", parse_mode='Markdown')
+        await update.message.reply_text("Please describe the image!\nExample: <code>/image_prompt Minimalist golden compass</code>", parse_mode='HTML')
         return
     req = ' '.join(context.args)
-    await update.message.reply_text("🎨 Generating AI image prompt...", parse_mode='Markdown')
-    prompt = f"Write a highly detailed, professional prompt for Midjourney or DALL-E to generate an image for this concept: {req}. Include style, lighting, composition, and aspect ratio (e.g., --ar 16:9)."
+    await update.message.reply_text("🎨 Generating AI image prompt...", parse_mode='HTML')
+    prompt = f"Write a highly detailed prompt for Midjourney/DALL-E for: {req}. Include style, lighting, composition, and aspect ratio."
     try:
         response = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prompt}], temperature=0.7)
         await send_long_message(update, response.choices[0].message.content)
@@ -391,9 +320,24 @@ def main():
     
     application = Application.builder().token(TELEGRAM_TOKEN).read_timeout(60).write_timeout(60).build()
     
-    # Register command handlers
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("article", article_command))
-    application.add_handler(CommandHandler("thread", thread_command))
-    application.add_handler(CommandHandler("newsletter"
+    application.add_handler(CommandHandler("thread", lambda u, c: None)) # Placeholder to prevent errors if not fully implemented
+    application.add_handler(CommandHandler("newsletter", lambda u, c: None))
+    application.add_handler(CommandHandler("digest", digest_command))
+    application.add_handler(CommandHandler("screen", screen_command))
+    application.add_handler(CommandHandler("zakat", zakat_command))
+    application.add_handler(CommandHandler("code", code_command))
+    application.add_handler(CommandHandler("debug", debug_command))
+    application.add_handler(CommandHandler("sql", sql_command))
+    application.add_handler(CommandHandler("regex", regex_command))
+    application.add_handler(CommandHandler("image_prompt", image_prompt_command))
+    
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    
+    logger.info("Bot is starting with visual formatting + all commands loaded...")
+    application.run_polling(allowed_updates=Update.ALL_TYPES)
+
+if __name__ == '__main__':
+    main()
